@@ -51,6 +51,68 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+export interface ReadPersistedOptions<S> {
+  /**
+   * Backup copies already in storage, as `[key, text]` pairs. When one holds the same
+   * text, it is reused instead of writing another copy on every reload.
+   */
+  existingBackups?: () => Array<[string, string]>;
+  /** Removes a backup copy. Used only for extra copies that hold the same text. */
+  removeBackup?: (key: string) => void;
+  /**
+   * False when the save parses but loading it would still drop the user's data, for
+   * example plans the app can't use. The data then loads as usual, but the raw text
+   * is backed up first and the notice is raised.
+   */
+  isUsable?: (state: S) => boolean;
+}
+
+function backupPrefix(name: string): string {
+  return `${name}_corrupt_`;
+}
+
+/**
+ * Keeps one backup copy of `raw`. If copies with the same text already exist (older
+ * versions wrote one on every reload), the oldest is kept and the others are removed.
+ * Returns the key that holds the copy, or null if it could not be saved.
+ */
+function backUpOnce<S>(
+  name: string,
+  raw: string,
+  saveBackup: (key: string, value: string) => boolean,
+  now: number,
+  options: ReadPersistedOptions<S>
+): string | null {
+  let same: string[] = [];
+  try {
+    const prefix = backupPrefix(name);
+    same = (options.existingBackups?.() ?? [])
+      .filter(([key, value]) => key.startsWith(prefix) && value === raw)
+      .map(([key]) => key)
+      .sort((a, b) => Number(a.slice(prefix.length)) - Number(b.slice(prefix.length)));
+  } catch {
+    same = [];
+  }
+
+  if (same.length > 0) {
+    for (const extra of same.slice(1)) {
+      try {
+        options.removeBackup?.(extra);
+      } catch {
+        // An extra copy that can't be removed does no harm.
+      }
+    }
+    return same[0];
+  }
+
+  const key = corruptBackupKey(name, now);
+  try {
+    return saveBackup(key, raw) ? key : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Parses the stored text. Returns null for "nothing saved" and for unreadable data;
  * in the second case the raw text is backed up via `saveBackup` first and a notice
@@ -60,7 +122,8 @@ export function readPersistedValue<S>(
   name: string,
   raw: string | null,
   saveBackup: (key: string, value: string) => boolean,
-  now: number = Date.now()
+  now: number = Date.now(),
+  options: ReadPersistedOptions<S> = {}
 ): PersistedEnvelope<S> | null {
   if (raw === null || raw.trim() === '') return null;
 
@@ -74,17 +137,23 @@ export function readPersistedValue<S>(
 
   // Zustand always writes { state, version }; anything else is not ours to load.
   if (readable && isPlainObject(parsed) && isPlainObject(parsed.state)) {
-    return parsed as unknown as PersistedEnvelope<S>;
+    const envelope = parsed as unknown as PersistedEnvelope<S>;
+    let usable = true;
+    try {
+      usable = options.isUsable ? options.isUsable(envelope.state) : true;
+    } catch {
+      usable = false;
+    }
+    if (usable) return envelope;
+
+    // It loads, but the app would replace the data with an empty plan and the next
+    // edit would save over it. Keep a copy first, then load what can be loaded.
+    current = { backupKey: backUpOnce(name, raw, saveBackup, now, options), raw };
+    emit();
+    return envelope;
   }
 
-  const key = corruptBackupKey(name, now);
-  let backupKey: string | null = null;
-  try {
-    backupKey = saveBackup(key, raw) ? key : null;
-  } catch {
-    backupKey = null;
-  }
-  current = { backupKey, raw };
+  current = { backupKey: backUpOnce(name, raw, saveBackup, now, options), raw };
   emit();
   return null;
 }
