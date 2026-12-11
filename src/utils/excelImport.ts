@@ -246,6 +246,13 @@ export function extractTimeRange(raw: unknown): { start: string; end: string } |
 const DAY_TOKEN_REGEX = /\b(MWF|TTH|TUTH|MTH|MOTH|WF|MW|TF|TR|TRF|TTHF|TUFR|WEFR|MTWTHF|MTWRF|TWTHF|MON(?:DAY)?|TUE(?:SDAY)?|WED(?:NESDAY)?|THU(?:RSDAY)?|FRI(?:DAY)?|SAT(?:URDAY)?|SUN(?:DAY)?|TH|SU|SA|TU|WE|MO|FR|M|T|W|R|F|S|U)\b/gi;
 
 /**
+ * A single letter joined to a number by a hyphen, like "F-101" or "S-12A", is a room
+ * code, not a day. The hyphen is a word boundary, so without this "F" reads as Friday.
+ * A clock right after the hyphen ("F-10:00") is left alone.
+ */
+export const ROOM_CODE_REGEX = /\b[A-Za-z]-\d[A-Za-z0-9]*\b(?![:.]\d)/g;
+
+/**
  * Extracts DayOfWeek[] from any raw string or array of tokens.
  */
 export function extractDays(raw: unknown): DayOfWeek[] {
@@ -253,8 +260,9 @@ export function extractDays(raw: unknown): DayOfWeek[] {
   const str = sanitizeString(raw, 100);
   if (!str) return [];
 
-  // Strip cohort prefixes e.g. "(DD)", "(A)", "(AA)", "(Y)", "(Z)", "(B)", "(BB)", "(L)"
-  const withoutPrefix = str.replace(/^\([A-Za-z0-9]+\)\s*/, '');
+  // Strip cohort prefixes e.g. "(DD)", "(A)", "(AA)", "(Y)", "(Z)", "(B)", "(BB)", "(L)",
+  // and room codes such as "F-101" so their letter isn't taken as a day.
+  const withoutPrefix = str.replace(/^\([A-Za-z0-9]+\)\s*/, '').replace(ROOM_CODE_REGEX, ' ');
 
   // "M-F" and "Mon-Fri" are ranges. Replacing the hyphen first would leave only Monday and Friday.
   const rangeMatch = withoutPrefix.match(
@@ -275,7 +283,7 @@ export function extractDays(raw: unknown): DayOfWeek[] {
   }
 
   // Fallback: split by delimiters
-  const parts = str.split(/[\s,;/&+\-–—]+/).filter(Boolean);
+  const parts = withoutPrefix.split(/[\s,;/&+\-–—]+/).filter(Boolean);
   if (parts.length > 0) {
     const res = normalizeDays(parts);
     if (res.length > 0) return res;

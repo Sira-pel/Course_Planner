@@ -5,6 +5,7 @@ import {
   applyManualColumnMapping,
   extractDays,
   extractTimeRange,
+  parseScheduleString,
   EXCEL_MAPPING_FIELDS,
   getEmptyMapping,
   parseExcelRowsToCourses,
@@ -670,5 +671,27 @@ describe('excel schedule cells and column mapping', () => {
       course.sessions.map((session) => `${session.day} ${session.startTime}-${session.endTime}`),
       ['monday 13:00-14:15', 'wednesday 13:00-14:15'],
     );
+  });
+});
+
+describe('room codes are not read as days', () => {
+  it('keeps the F of "F-101" from adding Friday', () => {
+    assert.deepEqual(extractDays('MW F-101'), ['monday', 'wednesday']);
+    assert.deepEqual(parseScheduleString('MW 10:00-11:15 F-101'), {
+      days: ['monday', 'wednesday'],
+      startTime: '10:00',
+      endTime: '11:15',
+    });
+    assert.deepEqual(extractDays('(A) 08:30AM - 10:00AM TR S-12A'), ['tuesday', 'thursday']);
+    assert.deepEqual(extractDays('Room F-101'), []);
+  });
+
+  it('still reads day letters, day ranges and a day joined to a time', () => {
+    assert.deepEqual(extractDays('MWF'), ['monday', 'wednesday', 'friday']);
+    assert.deepEqual(extractDays('F'), ['friday']);
+    assert.deepEqual(extractDays('M W F'), ['monday', 'wednesday', 'friday']);
+    assert.deepEqual(extractDays('M-F'), ['monday', 'tuesday', 'wednesday', 'thursday', 'friday']);
+    assert.deepEqual(extractDays('T-TH'), ['tuesday', 'thursday']);
+    assert.deepEqual(parseScheduleString('F-10:00-11:00')?.days, ['friday']);
   });
 });
