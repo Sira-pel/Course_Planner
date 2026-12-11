@@ -13,6 +13,7 @@ import type { ExportTabType } from './components/export/ExportModal';
 import type { ImportTabType } from './components/import/ImportModal';
 import { CoursePoolSidebar } from './components/course-pool/CoursePoolSidebar';
 import type { HelpTabType } from './components/HelpModal';
+import { StorageRecoveryBanner } from './components/StorageRecoveryBanner';
 import { StorageWriteBanner } from './components/StorageWriteBanner';
 import { DeferredDialog, DialogReplaceAppearContext, SuppressFocusRestoreContext } from './components/app/DeferredDialog';
 import { AppToast, type ToastMessage } from './components/app/AppToast';
@@ -662,6 +663,7 @@ export default function App() {
 
   return (
     <div className="up-app bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col w-full max-w-full min-w-0">
+      <StorageRecoveryBanner />
       <StorageWriteBanner />
       <main className="up-workspace flex-1 max-w-[1720px] w-full min-w-0 mx-auto p-2.5 sm:p-4 md:p-5 flex flex-col gap-2.5 sm:gap-3 min-h-0 overflow-x-clip">
         {/* Header: brand, enrolled readout, plans, compare, settings */}
