@@ -359,7 +359,8 @@ async function calendarFetch(
   url: string,
   init: RequestInit,
   token: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  abortInFlight: boolean = true
 ): Promise<{ res: Response; body: unknown }> {
   let lastError: CalendarSyncError | null = null;
 
@@ -369,7 +370,9 @@ async function calendarFetch(
     try {
       res = await fetch(url, {
         ...init,
-        signal,
+        // With abortInFlight off, a cancel stops retries and waits but lets a request
+        // that was already sent finish, so the caller learns what it created.
+        signal: abortInFlight ? signal : undefined,
         headers: {
           Authorization: `Bearer ${token}`,
           ...(init.headers || {}),
@@ -415,9 +418,10 @@ async function calendarFetchOk(
   url: string,
   init: RequestInit,
   token: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  abortInFlight: boolean = true
 ): Promise<unknown> {
-  const { res, body } = await calendarFetch(url, init, token, signal);
+  const { res, body } = await calendarFetch(url, init, token, signal, abortInFlight);
   if (!res.ok) {
     throw new CalendarSyncError(googleErrorMessage(res.status, body), {
       status: res.status,
@@ -442,17 +446,25 @@ async function mapPool<T>(
   let next = 0;
   let firstError: unknown = null;
 
+  // Workers never reject, so Promise.all waits for every call already running to
+  // finish. On a cancel or an error the caller then cleans up with the full picture
+  // instead of while other calls are still adding things.
   async function worker(): Promise<void> {
     while (true) {
       if (firstError) return;
-      throwIfAborted(signal);
+      try {
+        throwIfAborted(signal);
+      } catch (error: unknown) {
+        firstError = error;
+        return;
+      }
       const index = next;
       next += 1;
       if (index >= items.length) return;
       try {
         await fn(items[index], index);
       } catch (error: unknown) {
-        firstError = error;
+        if (!firstError) firstError = error;
         return;
       }
     }
@@ -638,7 +650,11 @@ async function insertEvent(
       body: JSON.stringify(event),
     },
     token,
-    signal
+    signal,
+    // An insert that was already sent may create the event even if we stop waiting
+    // for the answer, and then its id would be lost. Let it finish so a cancel can
+    // remove it with the rest of the partial copy.
+    false
   );
   const record = asRecord(body);
   return record && typeof record.id === 'string' && record.id ? record.id : null;

@@ -179,4 +179,39 @@ describe('Google Calendar re-sync order', () => {
     );
     assert.deepEqual([...cal.events].sort(), ['new_1', 'new_2', 'new_3', 'old_2']);
   });
+
+  it('removes events that were still being added when the sync was cancelled', async () => {
+    const cal = fakeCalendar(['old_1']);
+    const controller = new AbortController();
+    let posts = 0;
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      if ((init?.method || 'GET').toUpperCase() !== 'POST') return cal.fetchImpl(input, init);
+      // Google creates the event when the request arrives; the answer comes later.
+      posts += 1;
+      const res = await cal.fetchImpl(input, init);
+      const delay = posts * 15;
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(resolve, delay);
+        init?.signal?.addEventListener(
+          'abort',
+          () => {
+            clearTimeout(timer);
+            reject(new DOMException('The operation was aborted.', 'AbortError'));
+          },
+          { once: true }
+        );
+      });
+      // Cancel as soon as the first insert answers; the other two are still in flight.
+      controller.abort();
+      return res;
+    }) as typeof fetch;
+
+    await assert.rejects(
+      syncScheduleToGoogleCalendar(plan, '2026-09-01', '2026-12-18', undefined, controller.signal),
+      /cancelled/i
+    );
+
+    assert.equal(posts, 3);
+    assert.deepEqual([...cal.events], ['old_1']);
+  });
 });
