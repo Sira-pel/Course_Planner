@@ -574,32 +574,42 @@ async function deleteEvent(
   eventId: string,
   signal?: AbortSignal
 ): Promise<void> {
-  await calendarFetchOk(
-    `${CALENDAR_API}/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}`,
-    { method: 'DELETE' },
-    token,
-    signal
-  );
+  try {
+    await calendarFetchOk(
+      `${CALENDAR_API}/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}`,
+      { method: 'DELETE' },
+      token,
+      signal
+    );
+  } catch (error: unknown) {
+    // Already gone (deleted by hand or by an earlier run) is the outcome we want.
+    if (error instanceof CalendarSyncError && (error.status === 404 || error.status === 410)) return;
+    throw error;
+  }
 }
 
-async function clearPreviousSyncEvents(
+/** Deletes every id it can and returns the ids that could not be deleted. */
+async function deleteEventsBestEffort(
   token: string,
   calendarId: string,
-  signal?: AbortSignal,
-  onProgress?: (msg: string) => void
-): Promise<void> {
-  // Dedicated "{plan} - Uniplan" calendars are treated as ours, including events
-  // from older clients that did not set extendedProperties.private.uniplan.
-  if (onProgress) onProgress('Updating existing calendar...');
-  const eventIds = await listEventIds(token, calendarId, signal);
-  await mapPool(
-    eventIds,
-    EVENT_INSERT_CONCURRENCY,
-    async (eventId) => {
-      await deleteEvent(token, calendarId, eventId, signal);
-    },
-    signal
-  );
+  eventIds: string[]
+): Promise<string[]> {
+  const failed: string[] = [];
+  let next = 0;
+  async function worker(): Promise<void> {
+    while (next < eventIds.length) {
+      const eventId = eventIds[next];
+      next += 1;
+      try {
+        await deleteEvent(token, calendarId, eventId);
+      } catch {
+        failed.push(eventId);
+      }
+    }
+  }
+  const workerCount = Math.min(EVENT_INSERT_CONCURRENCY, eventIds.length);
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  return failed;
 }
 
 async function deleteCalendarBestEffort(token: string, calendarId: string): Promise<void> {
@@ -619,8 +629,8 @@ async function insertEvent(
   calendarId: string,
   event: PreparedCalendarEvent,
   signal?: AbortSignal
-): Promise<void> {
-  await calendarFetchOk(
+): Promise<string | null> {
+  const body = await calendarFetchOk(
     `${CALENDAR_API}/calendars/${encodeURIComponent(calendarId)}/events`,
     {
       method: 'POST',
@@ -630,6 +640,8 @@ async function insertEvent(
     token,
     signal
   );
+  const record = asRecord(body);
+  return record && typeof record.id === 'string' && record.id ? record.id : null;
 }
 
 export async function syncScheduleToGoogleCalendar(
@@ -660,6 +672,10 @@ export async function syncScheduleToGoogleCalendar(
   const summary = uniplanCalendarSummary(plan.name);
   let calendarId: string | null = null;
   let createdThisSession = false;
+  // Events that were in a reused calendar before this sync. They are removed only
+  // after every new event is in, so a failed sync never leaves the calendar empty.
+  let previousEventIds: string[] = [];
+  const insertedEventIds: string[] = [];
 
   try {
     throwIfAborted(signal);
@@ -667,7 +683,10 @@ export async function syncScheduleToGoogleCalendar(
     calendarId = await findExistingUniplanCalendar(token, summary, signal);
 
     if (calendarId) {
-      await clearPreviousSyncEvents(token, calendarId, signal, onProgress);
+      // Dedicated "{plan} - Uniplan" calendars are treated as ours, including events
+      // from older clients that did not set extendedProperties.private.uniplan.
+      if (onProgress) onProgress('Updating existing calendar...');
+      previousEventIds = await listEventIds(token, calendarId, signal);
     } else {
       if (onProgress) onProgress('Creating calendar...');
       calendarId = await createUniplanCalendar(token, summary, timeZone, signal);
@@ -682,25 +701,46 @@ export async function syncScheduleToGoogleCalendar(
       prepared.events,
       EVENT_INSERT_CONCURRENCY,
       async (event) => {
-        await insertEvent(token, calendarId as string, event, signal);
+        const eventId = await insertEvent(token, calendarId as string, event, signal);
+        if (eventId) insertedEventIds.push(eventId);
         done += 1;
         if (onProgress) onProgress(`Adding events (${done}/${total})...`);
       },
       signal
     );
-
-    if (onProgress) onProgress('Sync complete!');
-    return {
-      calendarId,
-      reused: !createdThisSession,
-      eventCount: prepared.events.length,
-      skippedCount: prepared.skippedCount,
-    };
   } catch (error: unknown) {
-    if (createdThisSession && calendarId) {
+    if (calendarId) {
       const cleanupToken = getUsableAccessToken() ?? token;
-      await deleteCalendarBestEffort(cleanupToken, calendarId);
+      if (createdThisSession) {
+        await deleteCalendarBestEffort(cleanupToken, calendarId);
+      } else if (insertedEventIds.length > 0) {
+        // Take back the partial new copy so the calendar is left as it was.
+        await deleteEventsBestEffort(cleanupToken, calendarId, insertedEventIds);
+      }
     }
     throw error;
   }
+
+  // Every new event is in. Removing the old ones can't be cancelled, so the
+  // calendar doesn't end up holding both copies.
+  if (previousEventIds.length > 0) {
+    if (onProgress) onProgress('Removing old events...');
+    const cleanupToken = getUsableAccessToken() ?? token;
+    const failed = await deleteEventsBestEffort(cleanupToken, calendarId, previousEventIds);
+    if (failed.length > 0) {
+      const count = failed.length;
+      throw new CalendarSyncError(
+        `Your new schedule was added, but ${count} old event${count === 1 ? '' : 's'} couldn't be removed. Sync again to clean ${count === 1 ? 'it' : 'them'} up.`,
+        { code: 'http' }
+      );
+    }
+  }
+
+  if (onProgress) onProgress('Sync complete!');
+  return {
+    calendarId,
+    reused: !createdThisSession,
+    eventCount: prepared.events.length,
+    skippedCount: prepared.skippedCount,
+  };
 }
