@@ -110,3 +110,42 @@ describe('Excel import of morning times', () => {
     assert.deepEqual(times('MATH 210'), ['13:30-14:45']);
   });
 });
+
+describe('ranges that mix padded and unpadded hours', () => {
+  it('reads 7:30 - 08:45 as morning when one end has a leading zero', () => {
+    assert.equal(range(parseTimeRange('7:30 - 08:45')), '07:30-08:45');
+    assert.equal(range(parseTimeRange('7:30-0845')), '07:30-08:45');
+    assert.equal(range(parseTimeRange('730-0845')), '07:30-08:45');
+    assert.equal(range(parseTimeRange('7:30 - 09:15')), '07:30-09:15');
+    assert.equal(range(parseTimeRange('07:30 - 8:45')), '07:30-08:45');
+    assert.equal(range(extractTimeRange('MW 7:30 - 08:45')), '07:30-08:45');
+  });
+
+  it('keeps the afternoon guess when neither end has a leading zero or AM/PM decides it', () => {
+    assert.equal(range(parseTimeRange('7:30-8:45')), '19:30-20:45');
+    assert.equal(range(parseTimeRange('1:30-2:45')), '13:30-14:45');
+    assert.equal(range(parseTimeRange('7:30 PM - 08:45 PM')), '19:30-20:45');
+    assert.equal(range(parseTimeRange('7:30 AM - 08:45')), '07:30-08:45');
+  });
+
+  it('leaves padded 01 to 06 hours on their own rule', () => {
+    assert.equal(range(parseTimeRange('06:30 - 08:00')), '18:30-20:00');
+    assert.equal(clock(parseSingleTimeToken('06:30')), '18:30');
+  });
+
+  it('reads separate Start 7:30 and End 08:45 cells as morning', () => {
+    const analyzed = analyzeTabularRows([
+      ['Course', 'Title', 'Days', 'Start', 'End', 'Room'],
+      ['CS 101', 'Intro to CS', 'MW', '7:30', '08:45', 'B101'],
+      ['MATH 210', 'Linear Algebra', 'TR', '1:30', '2:45', 'E1'],
+    ]);
+    const parsed = parseExcelRowsToCourses(analyzed.rawRows, analyzed.dataStartRow, analyzed.detectedMapping);
+    const times = (code: string) => {
+      const course = parsed.courses.find((item) => item.code === code);
+      assert.ok(course, `missing ${code}`);
+      return [...new Set(course.sessions.map((s) => `${s.startTime}-${s.endTime}`))];
+    };
+    assert.deepEqual(times('CS 101'), ['07:30-08:45']);
+    assert.deepEqual(times('MATH 210'), ['13:30-14:45']);
+  });
+});

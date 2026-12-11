@@ -152,3 +152,14 @@ describe('quick add room codes', () => {
     assert.deepEqual(sessions.map((session) => `${session.day} ${session.room}`), ['friday S-12A']);
   });
 });
+
+describe('quick add day letter joined to a time', () => {
+  it('reads "F-9AM-10:15AM" as Friday with the room kept', () => {
+    const parsed = parseQuickAdd(['CS 330', 'Operating Systems', 'Lab  F-9AM-10:15AM  S-12A'].join('\n'));
+    const sessions = parsed.items[0].course?.sessions || [];
+    assert.deepEqual(
+      sessions.map((session) => `${session.day} ${session.startTime}-${session.endTime} ${session.room}`),
+      ['friday 09:00-10:15 S-12A']
+    );
+  });
+});

@@ -443,10 +443,19 @@ export function explicitMeridian(raw: string): 'am' | 'pm' | null {
   return null;
 }
 
+/**
+ * True for a zero-padded 07, 08 or 09 hour ("07:30", "08.45", "0900"). Those are written in
+ * 24-hour time, so a range that has one is read as 24-hour time on both ends.
+ */
+export function isPadded24hMorning(raw: string): boolean {
+  return /^0[7-9]/.test(raw.trim().toLowerCase().replace(/[ap]\.?m\.?/g, '').trim());
+}
+
 export function parseSingleTimeToken(
   rawToken: string,
   defaultPM: boolean = false,
-  partnerHour?: number
+  partnerHour?: number,
+  partnerIs24h: boolean = false
 ): { h: number; m: number } | null {
   const clean = rawToken.trim().toLowerCase().replace(/([ap])\.?m\.?/g, '$1m');
   const isExplicitAM = /am/.test(clean) || clean.endsWith('a');
@@ -458,8 +467,11 @@ export function parseSingleTimeToken(
   // A zero-padded hour such as "07:30" or "0730" is written in 24-hour time, so it
   // stays a morning time. Hours 01 to 06 keep the afternoon guess, because no class
   // runs between 1 and 6 AM and "01:30" without AM/PM is a padded 12-hour time.
+  // When the other end of the range is written in 24-hour time ("7:30 - 08:45"),
+  // an unpadded hour here is 24-hour time too, so it gets no afternoon guess either.
+  const padded = /^0\d/.test(stripped);
   const guessAfternoon = (h: number): boolean =>
-    h >= 1 && h <= 7 && !(h === 7 && /^0\d/.test(stripped));
+    h >= 1 && h <= 7 && !(h === 7 && padded) && !(partnerIs24h && !padded);
 
   if (stripped.includes(':')) {
     const parts = stripped.split(':');
@@ -508,7 +520,7 @@ export function parseSingleTimeToken(
     const m = num % 100;
     if (m > 59) return null;
     if (isExplicitPM && h < 12) h += 12;
-    else if (!isExplicitAM && !isExplicitPM && h >= 1 && h <= 7) h += 12;
+    else if (!isExplicitAM && !isExplicitPM && guessAfternoon(h)) h += 12;
     return { h, m };
   }
 
@@ -568,13 +580,21 @@ export function parseTimeRange(timeStr: string): { start: string; end: string } 
   const endHasAM = endMeridian === 'am';
   const startHasAM = startMeridian === 'am';
 
-  const endParsed = parseSingleTimeToken(rawEnd, endHasPM);
+  // A zero-padded 07, 08 or 09 hour ("08:45", "0845") is 24-hour morning time. When one
+  // end is written that way and neither end says AM or PM, the other end is read the same
+  // way, so "7:30 - 08:45" stays in the morning instead of becoming 7:30 to 8:45 PM.
+  const noMeridian = !startMeridian && !endMeridian;
+  const startPadded24h = noMeridian && isPadded24hMorning(rawStart);
+  const endPadded24h = noMeridian && isPadded24hMorning(rawEnd);
+
+  const endParsed = parseSingleTimeToken(rawEnd, endHasPM, undefined, startPadded24h);
   if (!endParsed) return null;
 
   const startParsed = parseSingleTimeToken(
     rawStart,
     startHasPM || (endHasPM && endParsed.h >= 12),
-    endParsed.h
+    endParsed.h,
+    endPadded24h
   );
   if (!startParsed) return null;
 

@@ -112,6 +112,38 @@ export const safeLocalStorage = {
   },
 };
 
+/** Backup copies already in localStorage for this save, as [key, text] pairs. */
+function listBackupCopies(name: string): Array<[string, string]> {
+  try {
+    if (typeof localStorage === 'undefined') return [];
+    const prefix = `${name}_corrupt_`;
+    const copies: Array<[string, string]> = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (!key || !key.startsWith(prefix)) continue;
+      const value = localStorage.getItem(key);
+      if (value !== null) copies.push([key, value]);
+    }
+    return copies;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * True unless the save holds plans that loading would throw away. A save whose
+ * `plans` is not a list, or is a list with nothing the app can read as a plan,
+ * opens as an empty Plan A, so the old text has to be backed up first. An empty
+ * or missing list loses nothing and is fine.
+ */
+export function hasUsablePlans(state: unknown): boolean {
+  const plans = (state as { plans?: unknown } | null)?.plans;
+  if (plans === undefined || plans === null) return true;
+  if (!Array.isArray(plans)) return false;
+  if (plans.length === 0) return true;
+  return sanitizePlans(plans).length > 0;
+}
+
 /** Writes the backup copy directly so a failure here doesn't raise the save-error banner. */
 function writeBackupCopy(key: string, value: string): boolean {
   try {
@@ -131,7 +163,13 @@ function createVersionedStorage(): PersistStorage<PersistedSchedule, unknown> {
       const value = readPersistedValue<PersistedSchedule>(
         name,
         safeLocalStorage.getItem(name),
-        writeBackupCopy
+        writeBackupCopy,
+        Date.now(),
+        {
+          existingBackups: () => listBackupCopies(name),
+          removeBackup: (key) => safeLocalStorage.removeItem(key),
+          isUsable: hasUsablePlans,
+        }
       );
       // Zustand only migrates when `version` is a number that differs from current.
       // Older blobs omit version; coerce to current-1 so migrate() runs.

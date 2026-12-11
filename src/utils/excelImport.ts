@@ -1,7 +1,7 @@
 import type { WorkBook, WorkSheet } from 'xlsx';
 import { Course, ClassSession, DayOfWeek, COURSE_COLORS } from '../types/schedule';
 import { prefixedId } from './id';
-import { parseTimeRange, parseSingleTimeToken, normalizeDays, explicitMeridian, interpretCredits } from './textParser';
+import { parseTimeRange, parseSingleTimeToken, normalizeDays, explicitMeridian, interpretCredits, isPadded24hMorning } from './textParser';
 import { timeToMinutes } from './timeUtils';
 
 type XlsxModule = typeof import('xlsx');
@@ -168,7 +168,7 @@ export function excelSerialToTime(val: number): string | null {
 }
 
 /** Parses a clock string, or an Excel day-fraction such as 0.375 for 9:00. */
-function parseCellTime(raw: string): { h: number; m: number } | null {
+function parseCellTime(raw: string, partnerIs24h = false): { h: number; m: number } | null {
   const trimmed = raw.trim();
   if (/^\d*\.\d+$/.test(trimmed)) {
     const fraction = Number(trimmed);
@@ -179,7 +179,7 @@ function parseCellTime(raw: string): { h: number; m: number } | null {
       return { h, m };
     }
   }
-  return parseSingleTimeToken(trimmed, false);
+  return parseSingleTimeToken(trimmed, false, undefined, partnerIs24h);
 }
 
 /**
@@ -248,9 +248,12 @@ const DAY_TOKEN_REGEX = /\b(MWF|TTH|TUTH|MTH|MOTH|WF|MW|TF|TR|TRF|TTHF|TUFR|WEFR
 /**
  * A single letter joined to a number by a hyphen, like "F-101" or "S-12A", is a room
  * code, not a day. The hyphen is a word boundary, so without this "F" reads as Friday.
- * A clock right after the hyphen ("F-10:00") is left alone.
+ * A time right after the hyphen is left alone, so the letter still counts as a day:
+ * a clock ("F-10:00"), an hour with AM/PM ("F-9AM", "F-9 am") or the start of a
+ * range without a colon ("F-0900-1015").
  */
-export const ROOM_CODE_REGEX = /\b[A-Za-z]-\d[A-Za-z0-9]*\b(?![:.]\d)/g;
+export const ROOM_CODE_REGEX =
+  /\b[A-Za-z]-(?!\d{1,2}\s*[ap]\.?m\b|\d{3,4}\s*[-–—]\s*\d)\d[A-Za-z0-9]*\b(?![:.]\d)/gi;
 
 /**
  * Extracts DayOfWeek[] from any raw string or array of tokens.
@@ -1484,11 +1487,13 @@ function clockFromParts(parsed: { h: number; m: number } | null): string | null 
 
 function combineStartAndEnd(startRaw: string, endRaw: string): { start: string; end: string } | null {
   if (!startRaw || !endRaw) return null;
-  let parsedStart = parseCellTime(startRaw);
-  let parsedEnd = parseCellTime(endRaw);
-  if (!parsedStart || !parsedEnd) return null;
   const startExplicit = explicitMeridian(startRaw) !== null;
   const endExplicit = explicitMeridian(endRaw) !== null;
+  // Start "7:30" with End "08:45" is 24-hour time on both ends, as in parseTimeRange.
+  const noMeridian = !startExplicit && !endExplicit;
+  let parsedStart = parseCellTime(startRaw, noMeridian && isPadded24hMorning(endRaw));
+  let parsedEnd = parseCellTime(endRaw, noMeridian && isPadded24hMorning(startRaw));
+  if (!parsedStart || !parsedEnd) return null;
   let startMinutes = parsedStart.h * 60 + parsedStart.m;
   let endMinutes = parsedEnd.h * 60 + parsedEnd.m;
   if (startMinutes >= endMinutes && parsedEnd.h < 12 && !endExplicit) {
