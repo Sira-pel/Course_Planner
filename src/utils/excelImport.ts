@@ -1,7 +1,7 @@
 import type { WorkBook, WorkSheet } from 'xlsx';
 import { Course, ClassSession, DayOfWeek, COURSE_COLORS } from '../types/schedule';
 import { prefixedId } from './id';
-import { parseTimeRange, parseSingleTimeToken, normalizeDays, explicitMeridian, interpretCredits } from './textParser';
+import { parseTimeRange, parseSingleTimeToken, normalizeDays, explicitMeridian, interpretCredits, isPadded24hMorning } from './textParser';
 import { timeToMinutes } from './timeUtils';
 
 type XlsxModule = typeof import('xlsx');
@@ -168,7 +168,7 @@ export function excelSerialToTime(val: number): string | null {
 }
 
 /** Parses a clock string, or an Excel day-fraction such as 0.375 for 9:00. */
-function parseCellTime(raw: string): { h: number; m: number } | null {
+function parseCellTime(raw: string, partnerIs24h = false): { h: number; m: number } | null {
   const trimmed = raw.trim();
   if (/^\d*\.\d+$/.test(trimmed)) {
     const fraction = Number(trimmed);
@@ -179,7 +179,7 @@ function parseCellTime(raw: string): { h: number; m: number } | null {
       return { h, m };
     }
   }
-  return parseSingleTimeToken(trimmed, false);
+  return parseSingleTimeToken(trimmed, false, undefined, partnerIs24h);
 }
 
 /**
@@ -1484,11 +1484,13 @@ function clockFromParts(parsed: { h: number; m: number } | null): string | null 
 
 function combineStartAndEnd(startRaw: string, endRaw: string): { start: string; end: string } | null {
   if (!startRaw || !endRaw) return null;
-  let parsedStart = parseCellTime(startRaw);
-  let parsedEnd = parseCellTime(endRaw);
-  if (!parsedStart || !parsedEnd) return null;
   const startExplicit = explicitMeridian(startRaw) !== null;
   const endExplicit = explicitMeridian(endRaw) !== null;
+  // Start "7:30" with End "08:45" is 24-hour time on both ends, as in parseTimeRange.
+  const noMeridian = !startExplicit && !endExplicit;
+  let parsedStart = parseCellTime(startRaw, noMeridian && isPadded24hMorning(endRaw));
+  let parsedEnd = parseCellTime(endRaw, noMeridian && isPadded24hMorning(startRaw));
+  if (!parsedStart || !parsedEnd) return null;
   let startMinutes = parsedStart.h * 60 + parsedStart.m;
   let endMinutes = parsedEnd.h * 60 + parsedEnd.m;
   if (startMinutes >= endMinutes && parsedEnd.h < 12 && !endExplicit) {
