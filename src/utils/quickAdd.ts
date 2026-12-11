@@ -93,7 +93,8 @@ function stripTimeRange(line: string): string {
 function stripDayTokens(line: string): string {
   return line
     .replace(/\b(?:MWF|TTH|TUTH|MTWRF|MTWR|MW|TR|WF|TF|MTH|MON(?:DAY)?|TUE(?:SDAY)?|WED(?:NESDAY)?|THU(?:RSDAY)?|FRI(?:DAY)?|SAT(?:URDAY)?|SUN(?:DAY)?|TH|SA|SU|TU|WE|MO|FR)\b/gi, ' ')
-    .replace(/\b[MTWRFSU]\b/g, ' ');
+    // A lone day letter, but not the letter of a room code like "F-101".
+    .replace(/\b[MTWRFSU]\b(?!-\d)/g, ' ');
 }
 
 interface MeetingDraft {

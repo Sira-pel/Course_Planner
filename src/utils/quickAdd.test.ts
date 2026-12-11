@@ -136,3 +136,19 @@ describe('quick add paste', () => {
     assert.deepEqual(times, ['12:00', '13:45']);
   });
 });
+
+describe('quick add room codes', () => {
+  it('reads "F-101" as the room, not Friday plus room 101', () => {
+    const parsed = parseQuickAdd(['CS 330', 'Operating Systems', 'Lecture  MW  10:00-11:15  F-101'].join('\n'));
+    assert.equal(parsed.items.length, 1);
+    const sessions = parsed.items[0].course?.sessions || [];
+    assert.deepEqual(sessions.map((session) => session.day), ['monday', 'wednesday']);
+    assert.deepEqual([...new Set(sessions.map((session) => session.room))], ['F-101']);
+  });
+
+  it('keeps a lone day letter as a day next to a room code', () => {
+    const parsed = parseQuickAdd(['CS 330', 'Operating Systems', 'Lab  F  1:00PM-2:50PM  S-12A'].join('\n'));
+    const sessions = parsed.items[0].course?.sessions || [];
+    assert.deepEqual(sessions.map((session) => `${session.day} ${session.room}`), ['friday S-12A']);
+  });
+});

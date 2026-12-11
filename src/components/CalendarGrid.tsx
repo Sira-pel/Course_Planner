@@ -6,7 +6,7 @@ import { useIsPhone } from '../utils/usePoolLayout';
 import { nextMeasuredWidth } from './calendarMeasure';
 import { CourseBlock } from './CourseBlock';
 import { Course, DayOfWeek, LayoutSession } from '../types/schedule';
-import { checkSessionCollision, computeDayLayout, detectPlanConflicts, minutesToTime, timeToMinutes } from '../utils/timeUtils';
+import { checkSessionCollision, computeDayLayout, minutesToTime, timeToMinutes } from '../utils/timeUtils';
 import { calendarDayOrder, computeAutoFitRange, coursesForVisibleRange } from '../utils/calendarRange';
 import { collectDaySessions } from '../utils/collectDaySessions';
 import { Clock } from 'lucide-react';
@@ -197,20 +197,6 @@ export const CalendarGrid = memo(function CalendarGrid({
     return selected ? [selected] : orderedDays.slice(0, 1);
   }, [orderedDays, isPhone, mobileCalendarView, selectedDay]);
 
-  // Conflict set for active plan
-  const conflicts = useMemo(() => {
-    return activePlan ? detectPlanConflicts(activePlan.courses) : [];
-  }, [activePlan?.courses]);
-
-  const conflictingCourseIds = useMemo(() => {
-    const set = new Set<string>();
-    conflicts.forEach(c => {
-      set.add(c.courseId1);
-      set.add(c.courseId2);
-    });
-    return set;
-  }, [conflicts]);
-
   // Auto fits the active plan and ghosts. Custom keeps the saved window and only expands
   // when a class would otherwise be cropped.
   const { effectiveStartHour, effectiveEndHour } = useMemo(() => {
@@ -276,7 +262,7 @@ export const CalendarGrid = memo(function CalendarGrid({
     const map = new Map<DayOfWeek, LayoutSession[]>();
 
     days.forEach(dayObj => {
-      const items = collectDaySessions(dayObj.id, activePlan, ghostPlans, conflictingCourseIds, planIndexMap);
+      const items = collectDaySessions(dayObj.id, activePlan, ghostPlans, planIndexMap);
       const layout = computeDayLayout(items);
       const phoneWeek = isPhone && mobileCalendarView === 'week';
       const cascaded = phoneWeek
@@ -293,7 +279,7 @@ export const CalendarGrid = memo(function CalendarGrid({
     });
 
     return map;
-  }, [days, activePlan, ghostPlans, conflictingCourseIds, planIndexMap, isPhone, mobileCalendarView]);
+  }, [days, activePlan, ghostPlans, planIndexMap, isPhone, mobileCalendarView]);
 
   // Day highlight: updates when midnight passes or tab becomes visible again
   const [currentDayOfWeek, setCurrentDayOfWeek] = useState<DayOfWeek>(getTodayDayOfWeek);

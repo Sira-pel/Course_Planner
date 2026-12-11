@@ -1,4 +1,4 @@
-import { createJSONStorage, type PersistOptions, type PersistStorage, type StorageValue } from 'zustand/middleware';
+import type { PersistOptions, PersistStorage, StorageValue } from 'zustand/middleware';
 import type { Course, SchedulePlan } from '../types/schedule';
 import { courseIdentityKey } from '../utils/courseIdentity';
 import { prefixedId } from '../utils/id';
@@ -14,6 +14,7 @@ import {
   type ThemePreference,
 } from '../utils/theme';
 import { sanitizeCatalog, sanitizePlans } from './sanitize';
+import { readPersistedValue } from './storageRecovery';
 import { clearStorageWriteFailure, reportStorageWriteFailure } from './storageWrite';
 import type { PersistedSchedule, ScheduleState } from './types';
 
@@ -111,27 +112,33 @@ export const safeLocalStorage = {
   },
 };
 
-function createVersionedStorage(): PersistStorage<PersistedSchedule, unknown> {
-  const base = createJSONStorage<PersistedSchedule>(() => safeLocalStorage);
-  if (!base) {
-    return {
-      getItem: () => null,
-      setItem: () => undefined,
-      removeItem: () => undefined,
-    };
+/** Writes the backup copy directly so a failure here doesn't raise the save-error banner. */
+function writeBackupCopy(key: string, value: string): boolean {
+  try {
+    if (typeof localStorage === 'undefined') return false;
+    localStorage.setItem(key, value);
+    return true;
+  } catch {
+    return false;
   }
+}
+
+function createVersionedStorage(): PersistStorage<PersistedSchedule, unknown> {
   return {
     getItem: (name) => {
+      // An unreadable blob is backed up under another key before we hand Zustand
+      // null, so the first edit after a failed load can't erase the only copy.
+      const value = readPersistedValue<PersistedSchedule>(
+        name,
+        safeLocalStorage.getItem(name),
+        writeBackupCopy
+      );
       // Zustand only migrates when `version` is a number that differs from current.
       // Older blobs omit version; coerce to current-1 so migrate() runs.
-      const value = base.getItem(name);
-      if (value instanceof Promise) {
-        return value.then(applyMissingPersistVersion);
-      }
-      return applyMissingPersistVersion(value);
+      return applyMissingPersistVersion(value as StorageValue<PersistedSchedule> | null);
     },
-    setItem: base.setItem,
-    removeItem: base.removeItem,
+    setItem: (name, value) => safeLocalStorage.setItem(name, JSON.stringify(value)),
+    removeItem: (name) => safeLocalStorage.removeItem(name),
   };
 }
 
