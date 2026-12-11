@@ -248,9 +248,12 @@ const DAY_TOKEN_REGEX = /\b(MWF|TTH|TUTH|MTH|MOTH|WF|MW|TF|TR|TRF|TTHF|TUFR|WEFR
 /**
  * A single letter joined to a number by a hyphen, like "F-101" or "S-12A", is a room
  * code, not a day. The hyphen is a word boundary, so without this "F" reads as Friday.
- * A clock right after the hyphen ("F-10:00") is left alone.
+ * A time right after the hyphen is left alone, so the letter still counts as a day:
+ * a clock ("F-10:00"), an hour with AM/PM ("F-9AM", "F-9 am") or the start of a
+ * range without a colon ("F-0900-1015").
  */
-export const ROOM_CODE_REGEX = /\b[A-Za-z]-\d[A-Za-z0-9]*\b(?![:.]\d)/g;
+export const ROOM_CODE_REGEX =
+  /\b[A-Za-z]-(?!\d{1,2}\s*[ap]\.?m\b|\d{3,4}\s*[-–—]\s*\d)\d[A-Za-z0-9]*\b(?![:.]\d)/gi;
 
 /**
  * Extracts DayOfWeek[] from any raw string or array of tokens.

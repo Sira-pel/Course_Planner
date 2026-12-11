@@ -695,3 +695,28 @@ describe('room codes are not read as days', () => {
     assert.deepEqual(parseScheduleString('F-10:00-11:00')?.days, ['friday']);
   });
 });
+
+describe('a day letter joined to a time by a hyphen', () => {
+  it('keeps Friday for "F-0900-1015" and "F-9AM"', () => {
+    assert.deepEqual(extractDays('F-0900-1015'), ['friday']);
+    assert.deepEqual(parseScheduleString('F-0900-1015'), {
+      days: ['friday'],
+      startTime: '09:00',
+      endTime: '10:15',
+    });
+    assert.deepEqual(extractDays('F-9AM'), ['friday']);
+    assert.deepEqual(extractDays('F-9 am - 10:15 am'), ['friday']);
+    assert.deepEqual(parseScheduleString('F-9AM-10:15AM'), {
+      days: ['friday'],
+      startTime: '09:00',
+      endTime: '10:15',
+    });
+  });
+
+  it('still reads room codes as rooms', () => {
+    assert.deepEqual(extractDays('MW F-101'), ['monday', 'wednesday']);
+    assert.deepEqual(extractDays('TR S-12A'), ['tuesday', 'thursday']);
+    assert.deepEqual(extractDays('Room F-1015'), []);
+    assert.deepEqual(extractDays('Room F-9A'), []);
+  });
+});
