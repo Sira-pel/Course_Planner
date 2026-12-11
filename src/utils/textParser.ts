@@ -455,6 +455,12 @@ export function parseSingleTimeToken(
   // Strip AM/PM/A/P and normalize periods/dashes
   const stripped = clean.replace(/[ap]m?/g, '').trim().replace(/\./g, ':');
 
+  // A zero-padded hour such as "07:30" or "0730" is written in 24-hour time, so it
+  // stays a morning time. Hours 01 to 06 keep the afternoon guess, because no class
+  // runs between 1 and 6 AM and "01:30" without AM/PM is a padded 12-hour time.
+  const guessAfternoon = (h: number): boolean =>
+    h >= 1 && h <= 7 && !(h === 7 && /^0\d/.test(stripped));
+
   if (stripped.includes(':')) {
     const parts = stripped.split(':');
     let h = parseInt(parts[0], 10);
@@ -470,7 +476,8 @@ export function parseSingleTimeToken(
       // - 1:00 to 7:00 is almost universally PM (13:00 to 19:00)
       // - 8:00 to 11:59 is almost universally AM
       // - 12:00 is Noon (PM)
-      if (h >= 1 && h <= 7) {
+      // - 07:30 with a leading zero is 24-hour time (AM)
+      if (guessAfternoon(h)) {
         h += 12;
       } else if (h === 12) {
         // 12 is 12:00 PM (noon)
@@ -490,7 +497,7 @@ export function parseSingleTimeToken(
     const m = num % 100;
     if (h > 23 || m > 59) return null;
     if (isExplicitPM && h < 12) h += 12;
-    else if (!isExplicitAM && !isExplicitPM && h >= 1 && h <= 7) h += 12;
+    else if (!isExplicitAM && !isExplicitPM && guessAfternoon(h)) h += 12;
     return { h, m };
   }
 
@@ -515,7 +522,7 @@ export function parseSingleTimeToken(
     } else if (isExplicitAM) {
       if (h === 12) h = 0;
     } else {
-      if (h >= 1 && h <= 7) {
+      if (guessAfternoon(h)) {
         h += 12;
       } else if (defaultPM && h < 12) {
         if (partnerHour && partnerHour >= 12 && h <= partnerHour - 12) {
